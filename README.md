@@ -53,6 +53,16 @@ Notas de despliegue:
 - Un servicio gratuito de Render puede perder los datos entre reinicios o despliegues porque su disco no es persistente. Para conservar SQLite, monta un disco persistente con punto de montaje `/opt/render/project/src/data/demo` y mantén `DB_FILE` apuntando a `/opt/render/project/src/data/demo/smarttriage-demo.db`.
 - La demo local en Windows (`INICIAR_DEMO.bat` o `npm run dev:demo`) no cambia: sigue usando su propia base y la contraseña pública documentada arriba.
 
+## Publicar el frontend en Vercel con la API en Render
+
+1. Despliega el Web Service con la configuración anterior y verifica que `https://TU-SERVICIO.onrender.com/api/health` responda con `"status":"ok"`.
+2. Importa el repositorio en Vercel. Deja **Root Directory** en la raíz y selecciona **Node.js 24.x**. El archivo `vercel.ts` define el build y la carpeta de salida.
+3. En las variables de entorno de Vercel, agrega `RENDER_BACKEND_URL=https://TU-SERVICIO.onrender.com` antes de desplegar. Actívala para Production y, si vas a probar desde un Preview, también para Preview.
+4. En Render, agrega la URL HTTPS exacta desde la que vas a usar la app a `FRONTEND_ORIGIN` y guarda los cambios. Puedes conservar las dos URL separadas por coma, por ejemplo `https://TU-SERVICIO.onrender.com,https://TU-PROYECTO.vercel.app`. Si pruebas desde un Preview, incluye también su URL exacta.
+5. Abre `/api/health` en el dominio de Vercel. Luego inicia sesión, crea un ticket de prueba y recarga la bandeja para comprobar que la sesión sigue activa y que el ticket aparece.
+
+Vercel entrega el frontend de Vite y reenvía `/api` a Render desde el mismo dominio que usa el navegador. SQLite, las cuentas de demo y las sesiones se gestionan en Render. Conserva `SESSION_SECRET` y `DEMO_PASSWORD` como variables privadas de Render. La persistencia de los datos depende del disco del servicio de Render.
+
 ## Funciones de la aplicación
 
 - La bandeja permite buscar y filtrar incidencias por estado, categoría, prioridad y técnico. El técnico ve sus tickets asignados; agentes y administradores gestionan la cola.
