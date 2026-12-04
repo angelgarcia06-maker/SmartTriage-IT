@@ -21,7 +21,7 @@
     "typescript": "^5.8.3"
   },
   "allowScripts": {
-    "better-sqlite3": false,
+    "better-sqlite3": true,
     "esbuild@0.28.2": true,
     "esbuild@0.25.12": true
   }
