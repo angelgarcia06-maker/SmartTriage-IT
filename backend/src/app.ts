@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { db } from './db/connection';
@@ -67,3 +69,33 @@ app.use('/api', csrfProtection, crearRutasTriaje({
   requiereRol: roleRequired,
   protegerEscrituras: csrfTokenProtection,
 }));
+
+// Cualquier ruta /api no registrada responde JSON (nunca el index.html del SPA).
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Ruta de API no encontrada' });
+});
+
+// En producción Express también sirve el frontend compilado de React. La ruta se
+// resuelve desde __dirname para que funcione tanto en backend/src como en
+// backend/dist al ejecutar `node dist/server.js`. En desarrollo Vite conserva el
+// hot reload y su proxy a /api, por lo que no se monta nada de esto.
+if (process.env.NODE_ENV === 'production') {
+  const frontendDist = path.resolve(__dirname, '../../frontend/dist');
+  const indexHtml = path.join(frontendDist, 'index.html');
+
+  if (!fs.existsSync(indexHtml)) {
+    console.warn(`[web] No se encontró el frontend compilado en ${frontendDist}. Ejecuta npm run build.`);
+  }
+
+  app.use(express.static(frontendDist));
+
+  // Express 5 usa path-to-regexp v8: el comodín con nombre `{*splat}` es válido
+  // y permite que React Router resuelva rutas internas al recargar la página.
+  app.get('/{*splat}', (req, res, next) => {
+    if (!req.accepts('html') || !fs.existsSync(indexHtml)) {
+      next();
+      return;
+    }
+    res.sendFile(indexHtml);
+  });
+}

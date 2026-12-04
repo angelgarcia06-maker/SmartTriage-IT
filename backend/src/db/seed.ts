@@ -3,6 +3,16 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { db, DATABASE_PATH } from './connection';
 import { aplicarMigraciones } from './migrations';
+const CLAVE_DEMO_PUBLICA = 'Cambiar123!';
+const esProduccion = process.env.NODE_ENV === 'production';
+const passwordDemo = esProduccion
+  ? process.env.DEMO_PASSWORD?.trim() ?? ''
+  : CLAVE_DEMO_PUBLICA;
+if (esProduccion && (!passwordDemo || passwordDemo === CLAVE_DEMO_PUBLICA)) {
+  throw new Error(
+    'DEMO_PASSWORD es obligatorio en producción y no puede ser la contraseña pública de la demo local.',
+  );
+}
 const schemaPath = path.join(__dirname, 'schema.sql');
 if (fs.existsSync(schemaPath)) {
  db.exec(fs.readFileSync(schemaPath, 'utf8'));
@@ -30,7 +40,7 @@ const seed = db.transaction(()=>{
   for(const word of words) insertWord.run(cid,word);
  }
  const insertUser=db.prepare('INSERT OR IGNORE INTO usuarios(nombre,usuario,password_hash,rol,grupo_id) VALUES (?,?,?,?,?)');
- const hash=bcrypt.hashSync('Cambiar123!',10);
+ const hash=bcrypt.hashSync(passwordDemo,10);
  insertUser.run('Administrador Demo','admin',hash,'administrador',null);
  insertUser.run('Agente Demo','agente',hash,'agente',null);
  insertUser.run('Técnico General','tecnico1',hash,'tecnico',(getGroup.get('Soporte general') as {id:number}).id);
@@ -40,4 +50,8 @@ const seed = db.transaction(()=>{
 });
 seed();
 console.log(`Datos de demostración preparados: ${DATABASE_PATH}`);
-console.log('Credenciales SOLO para desarrollo: admin / agente / tecnico1..4 | clave Cambiar123!');
+if (esProduccion) {
+  console.log('Cuentas iniciales creadas con la contraseña privada definida en DEMO_PASSWORD.');
+} else {
+  console.log('Credenciales SOLO para desarrollo: admin / agente / tecnico1..4 | clave Cambiar123!');
+}

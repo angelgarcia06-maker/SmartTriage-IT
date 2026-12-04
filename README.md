@@ -20,6 +20,39 @@ La contraseña de todas las cuentas de demo es `Cambiar123!`. Para ver el Dashbo
 
 El primer arranque genera una base local con 40 tickets ficticios, historial y decisiones de triaje. Los siguientes inicios conservan los cambios. Cada copia del ZIP tiene su propia base.
 
+## Desplegar en Render (un solo Web Service)
+
+El backend Express sirve la API y el frontend compilado de React bajo el mismo dominio. Crea un **Web Service** de Render conectado a este repositorio y usa esta configuración:
+
+| Campo | Valor |
+| --- | --- |
+| Runtime | `Node` |
+| Root Directory | vacío (la raíz del repositorio) |
+| Build Command | `npm ci --include=dev --ignore-scripts && npm run build` |
+| Start Command | `env -u DB_FILE npm run db:seed:demo -- --reusar && npm run db:init && npm start -w backend` |
+| Health Check Path | `/api/health` |
+
+Variables de entorno:
+
+| Variable | Valor |
+| --- | --- |
+| `NODE_VERSION` | `24.x` |
+| `NODE_ENV` | `production` |
+| `SESSION_SECRET` | secreto aleatorio propio de al menos 32 caracteres |
+| `DEMO_PASSWORD` | contraseña privada para las cuentas de la demo alojada |
+| `FRONTEND_ORIGIN` | URL HTTPS real asignada por Render, sin barra final |
+| `DB_FILE` | `/opt/render/project/src/data/demo/smarttriage-demo.db` |
+
+Notas de despliegue:
+
+- Render asigna automáticamente la variable `PORT`; no la definas en el panel. Express ya la utiliza al escuchar.
+- El Build Command usa `--ignore-scripts` para aprovechar los binarios precompilados de `better-sqlite3` y `esbuild` sin exigir un compilador C++ en el host. El build de ambos workspaces se verificó con esa instalación limpia.
+- `env -u DB_FILE` retira `DB_FILE` **solo** durante el seed de demostración, porque `db:seed:demo` usa su propia ruta dedicada (`data/demo/smarttriage-demo.db`) y rechaza ejecutarse con `DB_FILE`. Después, `db:init` y el servidor Express sí usan `DB_FILE`.
+- En el primer arranque, el seed crea la base de demostración con 40 tickets usando `DEMO_PASSWORD`. En arranques posteriores, `--reusar` conserva los datos existentes y no vuelve a crear cuentas. Si `DEMO_PASSWORD` falta o coincide con la contraseña pública de la demo local, el seed falla antes de crear una base nueva.
+- `FRONTEND_ORIGIN` debe ser la URL HTTPS final de Render, sin `/` al final; se usa en la validación de origen/CSRF. Si cambia el dominio, actualiza la variable.
+- Un servicio gratuito de Render puede perder los datos entre reinicios o despliegues porque su disco no es persistente. Para conservar SQLite, monta un disco persistente con punto de montaje `/opt/render/project/src/data/demo` y mantén `DB_FILE` apuntando a `/opt/render/project/src/data/demo/smarttriage-demo.db`.
+- La demo local en Windows (`INICIAR_DEMO.bat` o `npm run dev:demo`) no cambia: sigue usando su propia base y la contraseña pública documentada arriba.
+
 ## Funciones de la aplicación
 
 - La bandeja permite buscar y filtrar incidencias por estado, categoría, prioridad y técnico. El técnico ve sus tickets asignados; agentes y administradores gestionan la cola.

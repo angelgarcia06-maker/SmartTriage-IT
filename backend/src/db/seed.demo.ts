@@ -14,6 +14,9 @@ const rutaDirectorioDemo = path.join(rutaDatos, 'demo');
 const rutaBaseDemo = path.join(rutaDirectorioDemo, 'smarttriage-demo.db');
 const rutaEsquema = path.join(__dirname, 'schema.sql');
 const marcaDemo = 'smarttriage-demo-seed-v1';
+// Contraseña conocida de la demo local. En producción nunca debe reutilizarse.
+const CLAVE_DEMO_PUBLICA = 'Cambiar123!';
+const esProduccion = process.env.NODE_ENV === 'production';
 
 const grupos = ['Soporte general', 'Redes y conectividad', 'Aplicaciones', 'Identidades y correo'];
 const categorias: [string, string, string[]][] = [
@@ -83,7 +86,7 @@ interface ResumenSeed {
   total: number;
   porEstado: { nombre: string; total: number }[];
   decisiones: { aceptadas: number; corregidas: number; pendientes: number };
-  historial: { total: number; cambiosEstado: number; decisiones: number };
+  historial: { total: number; cambiosEstado: number; decisiones: number; soluciones: number };
   correcciones: number;
   integridad: string;
   metricasDashboard: ReturnType<typeof obtenerMetricas>;
@@ -120,6 +123,25 @@ function validarDirectorio(): void {
   }
 }
 
+function resolverPasswordDemo(): string {
+  if (!esProduccion) return CLAVE_DEMO_PUBLICA;
+
+  const password = process.env.DEMO_PASSWORD?.trim();
+  if (!password) {
+    throw new Error(
+      'DEMO_PASSWORD es obligatorio en producción para crear una base de demostración nueva. '
+      + 'Define una contraseña privada antes de ejecutar db:seed:demo.',
+    );
+  }
+  if (password === CLAVE_DEMO_PUBLICA) {
+    throw new Error(
+      'DEMO_PASSWORD no puede ser la contraseña pública de la demo local. '
+      + 'Define una contraseña privada para las cuentas de la demo alojada.',
+    );
+  }
+  return password;
+}
+
 function leerMarca(db: Database.Database): string | undefined {
   const tabla = db.prepare(
     "SELECT 1 AS existe FROM sqlite_master WHERE type = 'table' AND name = 'smarttriage_demo_meta'",
@@ -146,7 +168,8 @@ function resumen(db: Database.Database): ResumenSeed {
     SELECT
       COUNT(*) AS total,
       COALESCE(SUM(CASE WHEN accion = 'Cambio de estado' THEN 1 ELSE 0 END), 0) AS cambiosEstado,
-      COALESCE(SUM(CASE WHEN accion LIKE 'Sugerencia de triaje %' THEN 1 ELSE 0 END), 0) AS decisiones
+      COALESCE(SUM(CASE WHEN accion LIKE 'Sugerencia de triaje %' THEN 1 ELSE 0 END), 0) AS decisiones,
+      COALESCE(SUM(CASE WHEN accion = 'Solución registrada' THEN 1 ELSE 0 END), 0) AS soluciones
     FROM historial
   `).get() as ResumenSeed['historial'];
   const correcciones = (db.prepare('SELECT COUNT(*) AS total FROM correcciones').get() as { total: number }).total;
@@ -175,8 +198,15 @@ function validarResumen(resultado: ResumenSeed): void {
   if (resultado.decisiones.aceptadas !== 25 || resultado.decisiones.corregidas !== 10 || resultado.decisiones.pendientes !== 5) {
     throw new Error('Las cantidades de decisiones no coinciden con 25 aceptadas, 10 corregidas y 5 pendientes.');
   }
-  if (resultado.historial.total !== 110 || resultado.historial.cambiosEstado !== 75 || resultado.historial.decisiones !== 35) {
+  if (resultado.historial.cambiosEstado !== 75 || resultado.historial.decisiones !== 35) {
     throw new Error('El historial no coincide con 75 transiciones y 35 decisiones registradas.');
+  }
+  // Las bases antiguas no guardaban la solución al pasar a Resuelto (14 tickets).
+  if (
+    (resultado.historial.soluciones !== 0 && resultado.historial.soluciones !== 14)
+    || resultado.historial.total !== 110 + resultado.historial.soluciones
+  ) {
+    throw new Error('El historial no coincide con las transiciones, decisiones y soluciones esperadas.');
   }
   if (resultado.correcciones < 10) throw new Error('No se guardaron las correcciones esperadas en la tabla de correcciones.');
   const estadosDashboard = new Map(resultado.metricasDashboard.tickets.porEstado.map(({ nombre, total }) => [nombre, total]));
@@ -188,7 +218,7 @@ function validarResumen(resultado: ResumenSeed): void {
   }
 }
 
-function crearDatosDemo(db: Database.Database): void {
+function crearDatosDemo(db: Database.Database, passwordDemo: string): void {
   const esquema = fs.readFileSync(rutaEsquema, 'utf8');
   db.exec(esquema);
   aplicarMigraciones(db);
@@ -211,7 +241,7 @@ function crearDatosDemo(db: Database.Database): void {
     for (const palabra of palabras) insertarPalabra.run(categoriaId, palabra);
   }
 
-  const hash = bcrypt.hashSync('Cambiar123!', 10);
+  const hash = bcrypt.hashSync(passwordDemo, 10);
   const insertarUsuario = db.prepare(
     'INSERT INTO usuarios (nombre, usuario, password_hash, rol, grupo_id) VALUES (?, ?, ?, ?, ?)',
   );
@@ -268,7 +298,8 @@ function crearDatosDemo(db: Database.Database): void {
     const estadoObjetivo = estadoParaIndice(indice);
     const cantidadTransiciones = estadoObjetivo === 'Nuevo' ? 0 : secuencia.indexOf(estadoObjetivo) + 1;
     for (const estado of secuencia.slice(0, cantidadTransiciones)) {
-      cambiarEstadoTicket(ticketId, estado, { id: agenteId, rol: 'agente' }, undefined, db);
+      const resolucion = estado === 'Resuelto' ? 'Solución de demostración registrada.' : undefined;
+      cambiarEstadoTicket(ticketId, estado, { id: agenteId, rol: 'agente' }, undefined, db, resolucion);
     }
   });
 
@@ -298,10 +329,14 @@ function ejecutar(): void {
     }
   }
 
+  // Validar antes de crear el archivo: si falta DEMO_PASSWORD o es la clave
+  // pública, no debe quedar una base nueva a medio sembrar.
+  const passwordDemo = resolverPasswordDemo();
+
   const db = new Database(rutaBaseDemo);
   db.pragma('foreign_keys = ON');
   try {
-    const sembrar = db.transaction(() => crearDatosDemo(db));
+    const sembrar = db.transaction(() => crearDatosDemo(db, passwordDemo));
     sembrar.immediate();
     const resultado = resumen(db);
     validarResumen(resultado);
